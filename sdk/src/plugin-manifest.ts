@@ -20,6 +20,8 @@ export interface PluginTool {
 export interface PluginPage { id: string; title: string; entry: string }
 export interface PluginManifest {
   bopsyApi: '1'
+  /** The plugin's own version, like package.json's: numbers and dots (1, 1.2, 1.2.3). Never read from a file name. */
+  version: string
   title: string
   icon: string | null
   prompt: string | null
@@ -61,6 +63,8 @@ export function readPluginManifest(raw: unknown, files: ReadonlyMap<string, Buff
 
   if (raw.bopsyApi !== PLUGIN_API) err(`"bopsyApi" should be "${PLUGIN_API}".`)
   for (const [k, why] of Object.entries(LATER)) if (raw[k] !== undefined) err(`"${k}" isn't supported yet. ${why}`)
+  const version = typeof raw.version === 'string' && /^\d{1,5}(\.\d{1,5}){0,2}$/.test(raw.version) ? raw.version : null
+  if (!version) err('"version" should be the plugin\'s version in numbers and dots, like "1.0.0". Raise it every time you change the plugin.')
   const title = str(raw.title, 80)
   if (!title) err('"title" should be text of up to 80 characters.')
 
@@ -128,7 +132,7 @@ export function readPluginManifest(raw: unknown, files: ReadonlyMap<string, Buff
 
   const ui = { postToChat: isObj(raw.ui) && raw.ui.postToChat === true }
   if (problems.some((p) => p.level === 'error')) return { plugin: null, problems }
-  return { plugin: { bopsyApi: PLUGIN_API, title: title!, icon, prompt, pages, records, tools, ui }, problems }
+  return { plugin: { bopsyApi: PLUGIN_API, version: version!, title: title!, icon, prompt, pages, records, tools, ui }, problems }
 }
 
 const REMOTE: RegExp[] = [

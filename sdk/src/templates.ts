@@ -70,7 +70,7 @@ export function pluginTemplate(slug: string): Record<string, string> {
   const bopsy = {
     name: title, description: '', needs: [], settings: [],
     plugin: {
-      bopsyApi: '1', title,
+      bopsyApi: '1', version: '1.0.0', title,
       pages: [{ id: 'main', title, entry: 'ui/index.html' }],
       records: [{ kind: 'note', owner: 'shared', schema: 'schemas/note.json', max: 1000 }],
       tools: [

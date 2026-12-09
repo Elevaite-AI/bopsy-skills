@@ -122,6 +122,8 @@ export function inspectPackage(
   const plugin = naming.plugins && manifest ? pluginOf(Buffer.from(manifest.bytes).toString('utf8'), files) : null
 
   const sizeBytes = files.reduce((n, f) => n + f.bytes.length, 0)
+  // A plugin says its own version in bopsy.json: a file name is too easy to change.
+  if (plugin) return { slug, name: titleOf(slug), version: plugin.version, skills, warnings, fileCount: files.length, sizeBytes, needs: declared.needs, settings: declared.settings, plugin }
   return { slug, name: titleOf(slug), version, skills, warnings, fileCount: files.length, sizeBytes, needs: declared.needs, settings: declared.settings, plugin }
 }
 
