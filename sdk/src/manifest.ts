@@ -114,7 +114,7 @@ export function closestId(id: string, ids: Iterable<string>): string | null {
  * Reads a bopsy.json. With `catalogIds` (the CLI), a need outside the catalog or that Bopsy can't provide is an
  * error; without (an upload), it's a warning and the package still installs.
  */
-export function readManifest(text: string, opts: { strict?: boolean; catalogIds?: ReadonlySet<string> } = {}): { manifest: Manifest; problems: Problem[] } {
+export function readManifest(text: string, opts: { strict?: boolean; catalogIds?: ReadonlySet<string>; plugins?: boolean } = {}): { manifest: Manifest; problems: Problem[] } {
   const manifest: Manifest = { needs: [], settings: [], requires: [] }
   const problems: Problem[] = []
   const add = (level: Problem['level'], field: Problem['field'], message: string) => problems.push({ level, file: MANIFEST_FILE, line: null, message, field })
@@ -222,7 +222,7 @@ export function readManifest(text: string, opts: { strict?: boolean; catalogIds?
     else add('error', 'other', `${MANIFEST_FILE}: "description" should be text of up to 1024 characters.`)
   }
 
-  for (const k of Object.keys(m)) if (!KNOWN.has(k)) add('warning', 'other', `${MANIFEST_FILE}: unknown field "${k.slice(0, 60)}" (ignored).`)
+  for (const k of Object.keys(m)) if (!KNOWN.has(k) && !(opts.plugins && k === 'plugin')) add('warning', 'other', `${MANIFEST_FILE}: unknown field "${k.slice(0, 60)}" (ignored).`)
   return { manifest, problems }
 }
 

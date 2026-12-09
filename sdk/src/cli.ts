@@ -9,7 +9,10 @@ import { PackageError, readDir } from './files.js'
 import { inspectPackage } from './package.js'
 import { MANIFEST_FILE, readManifest } from './manifest.js'
 import { buildTarget, isTarget, TARGETS } from './targets.js'
-import { skillTemplate } from './templates.js'
+import { pluginTemplate, skillTemplate } from './templates.js'
+
+/** Plugins are a preview: their bopsy.json block is read only with BOPSY_PLUGINS=1. */
+const pluginsOn = () => process.env.BOPSY_PLUGINS === '1'
 
 /**
  * `bopsy-skill new | check | pack`: build a Bopsy skill package the way Bopsy checks it. In the Bopsy repo it's
@@ -36,7 +39,7 @@ const USAGE = `Usage: bopsy-skill <command>   (npx @bopsy/skills <command>; pnpm
 const NEW_SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/
 
 const FLAGS: Record<string, Record<string, 'value' | 'switch'>> = {
-  new: { dir: 'value' },
+  new: { dir: 'value', plugin: 'switch' },
   check: { catalog: 'value', all: 'switch' },
   pack: { catalog: 'value', out: 'value', for: 'value' },
   guide: {},
@@ -99,8 +102,10 @@ export async function main(argv: string[], io: Io): Promise<number> {
       const root = repoRoot(io.cwd)
       const parent = str('dir') ? at(str('dir')!) : root ? join(root, 'packages', 'skills') : io.cwd
       const dir = join(parent, slug)
+      const asPlugin = flags.has('plugin')
+      if (asPlugin && !pluginsOn()) { io.err('Plugins are a preview: set BOPSY_PLUGINS=1 to make one.'); return 2 }
       if (existsSync(dir)) { io.err(`${dir} already exists.`); return 1 }
-      for (const [path, text] of Object.entries(skillTemplate(slug))) {
+      for (const [path, text] of Object.entries(asPlugin ? pluginTemplate(slug) : skillTemplate(slug))) {
         await mkdir(dirname(join(dir, path)), { recursive: true })
         await writeFile(join(dir, path), text)
       }
@@ -128,7 +133,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       }
       let failed = false
       for (const dir of dirs) {
-        const r = await checkPackage(dir, { catalogIds })
+        const r = await checkPackage(dir, { catalogIds, plugins: pluginsOn() })
         report(r, dir, io)
         if (!r.ok) failed = true
       }

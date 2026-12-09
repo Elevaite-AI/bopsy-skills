@@ -6,6 +6,7 @@ import { MANIFEST_FILE, parseManifest, readManifest, type Problem } from './mani
 import { inspectPackage } from './package.js'
 import { packFiles } from './pack.js'
 import { staticScan, toPackageFiles } from './scan.js'
+import { pluginFindings, readPluginManifest } from './plugin-manifest.js'
 
 /**
  * Checks a package folder the way Bopsy checks an upload, plus the stricter bopsy.json rules: what `pnpm bopsy-skill check`
@@ -56,7 +57,20 @@ export async function loadCatalogIds(path: string): Promise<Set<string>> {
   return new Set(apps.map((a) => (a as { id?: unknown })?.id).filter((id): id is string => typeof id === 'string'))
 }
 
-export async function checkPackage(dir: string, opts: { catalogIds: ReadonlySet<string> | null }): Promise<CheckResult> {
+/** A plugin block's problems and its pages' fixed-rule findings, as check problems (none when there's no block). */
+function pluginProblems(manifestText: string, files: SourceFile[]): Problem[] {
+  let raw: unknown
+  try { raw = (JSON.parse(manifestText.replace(/^\uFEFF/, '')) as { plugin?: unknown }).plugin } catch { return [] }
+  if (raw === undefined) return []
+  const byPath = new Map(files.map((f) => [f.path, Buffer.from(f.bytes)]))
+  const { plugin, problems } = readPluginManifest(raw, byPath)
+  if (!plugin) return problems
+  return [...problems, ...pluginFindings(plugin, byPath).map((f): Problem => ({
+    level: f.severity === 'high' ? 'error' : 'warning', file: f.file, line: f.line, message: `[${f.rule}] ${f.message}`,
+  }))]
+}
+
+export async function checkPackage(dir: string, opts: { catalogIds: ReadonlySet<string> | null; plugins?: boolean }): Promise<CheckResult> {
   const root = resolve(dir)
   const problems: Problem[] = []
   const done = (r: Omit<CheckResult, 'problems' | 'ok'>): CheckResult => ({ ...r, problems, ok: !problems.some((p) => p.level === 'error') })
@@ -78,7 +92,8 @@ export async function checkPackage(dir: string, opts: { catalogIds: ReadonlySet<
   if (!manifest) {
     problems.push({ level: 'warning', file: '', line: null, message: `No ${MANIFEST_FILE}: add one to declare what the package needs (bopsy-skill new shows the layout).` })
   } else {
-    problems.push(...readManifest(Buffer.from(manifest.bytes).toString('utf8'), { strict: true, ...(opts.catalogIds ? { catalogIds: opts.catalogIds } : {}) }).problems)
+    problems.push(...readManifest(Buffer.from(manifest.bytes).toString('utf8'), { strict: true, plugins: opts.plugins, ...(opts.catalogIds ? { catalogIds: opts.catalogIds } : {}) }).problems)
+    if (opts.plugins) problems.push(...pluginProblems(Buffer.from(manifest.bytes).toString('utf8'), files))
   }
 
   // A local secrets file would go to the library and onto every agent's computer. An example file is fine.

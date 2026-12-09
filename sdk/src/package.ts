@@ -4,6 +4,7 @@ import { parse as parseYaml } from 'yaml'
 import { MAX_SKILLS, PackageError, readDir, readZip, type SourceFile } from './files.js'
 import { MANIFEST_FILE, parseManifest, readManifest, type DeclaredSetting, type Manifest, type NeedId } from './manifest.js'
 import { packFiles } from './pack.js'
+import { readPluginManifest, type PluginManifest } from './plugin-manifest.js'
 
 /**
  * A skill package: a set of Agent Skills folders (https://agentskills.io/specification, the format Pi loads). Each
@@ -41,6 +42,8 @@ export interface ParsedPackage {
   needs: NeedId[]
   /** The settings it declares (bopsy.json): what the Skills page shows as named fields. */
   settings: DeclaredSetting[]
+  /** Its plugin block (bopsy.json), read only when asked for (`plugins: true`); null otherwise or when it has none. */
+  plugin?: PluginManifest | null
 }
 
 /** A SKILL.md's frontmatter, or why it has none we can use. */
@@ -72,7 +75,7 @@ const titleOf = (slug: string) => slug.split('-').map((w) => (w ? w[0].toUpperCa
  */
 export function inspectPackage(
   files: SourceFile[],
-  naming: { fileName: string; root: string; name?: { slug: string; version: string | null } },
+  naming: { fileName: string; root: string; name?: { slug: string; version: string | null }; plugins?: boolean },
 ): Omit<ParsedPackage, 'zip' | 'sha256'> {
   const { fileName, root, name } = naming
   const warnings: string[] = []
@@ -116,15 +119,29 @@ export function inspectPackage(
   const manifest = files.find((f) => f.path === MANIFEST_FILE)
   const declared = manifest ? parseManifest(Buffer.from(manifest.bytes).toString('utf8')) : { needs: [], settings: [], warnings: [] }
   warnings.push(...declared.warnings)
+  const plugin = naming.plugins && manifest ? pluginOf(Buffer.from(manifest.bytes).toString('utf8'), files) : null
 
   const sizeBytes = files.reduce((n, f) => n + f.bytes.length, 0)
-  return { slug, name: titleOf(slug), version, skills, warnings, fileCount: files.length, sizeBytes, needs: declared.needs, settings: declared.settings }
+  return { slug, name: titleOf(slug), version, skills, warnings, fileCount: files.length, sizeBytes, needs: declared.needs, settings: declared.settings, plugin }
+}
+
+/** A bopsy.json's plugin block, checked against the package's files; throws with every reason it can't be used. */
+function pluginOf(manifestText: string, files: SourceFile[]): PluginManifest | null {
+  let raw: unknown
+  try { raw = (JSON.parse(manifestText.replace(/^\uFEFF/, '')) as { plugin?: unknown }).plugin } catch { return null }
+  if (raw === undefined) return null
+  const { plugin, problems } = readPluginManifest(raw, new Map(files.map((f) => [f.path, Buffer.from(f.bytes)])))
+  const errors = problems.filter((p) => p.level === 'error')
+  if (errors.length) throw new PackageError(`The plugin block can't be used: ${errors.map((e) => e.message).join(' ')}`)
+  return plugin
 }
 
 /** Reads, checks and cleans an uploaded package. Throws PackageError with a reason a person can act on. */
-export async function parsePackage(data: Buffer, fileName: string, name?: { slug: string; version: string | null }): Promise<ParsedPackage> {
+export async function parsePackage(
+  data: Buffer, fileName: string, name?: { slug: string; version: string | null }, opts: { plugins?: boolean } = {},
+): Promise<ParsedPackage> {
   const { files, root } = await readZip(data)
-  const info = inspectPackage(files, { fileName, root, name })
+  const info = inspectPackage(files, { fileName, root, name, plugins: opts.plugins })
   const zip = await packFiles(files)
   return { ...info, zip, sha256: createHash('sha256').update(zip).digest('hex') }
 }
