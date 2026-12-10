@@ -166,7 +166,7 @@ itself.
 | `meta-ads` | `META_GRAPH_URL`, `META_ACCESS_TOKEN` | Reading Meta ad accounts through the Graph API (reads only). |
 | `outline` | nothing | The skills use the Outline app's own tools. |
 | `decisions` | `BOPSY_DECIDE_URL`, `BOPSY_DECIDE_KEY` | Quick yes/no, pick-one and 1-to-N judgements by the workspace's decision model. |
-| `bopsy-packs` | `BOPSY_PACKS_URL`, `BOPSY_PACKS_KEY` | Elevaite's own pack builder: read what Bopsy offers (apps, skills, limits) and check a pack file. |
+| `bopsy-packs` | `BOPSY_PACKS_URL`, `BOPSY_PACKS_KEY` | Elevaite's own Team Builder: read what Bopsy offers (apps, skills, limits) and check a team file. |
 
 `check` lists the needs it knows. Any other connected app (Gmail, Google Drive, HubSpot, GitHub…) reaches the agent
 as **tools**, not as settings: a skill uses them by telling the agent which tool to call, the same way it would in

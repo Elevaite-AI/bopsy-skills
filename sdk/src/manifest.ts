@@ -34,9 +34,9 @@ export const NEEDS = {
     about: 'Quick yes/no, pick-one and 1-to-N judgements through the workspace\'s decision model.',
   },
   'bopsy-packs': {
-    label: 'Bopsy pack tools',
+    label: 'Bopsy team tools',
     env: ['BOPSY_PACKS_URL', 'BOPSY_PACKS_KEY'],
-    about: "Read what Bopsy offers (apps, skills, limits) and check a pack file, for Elevaite's own pack builder.",
+    about: "Read what Bopsy offers (apps, skills, limits) and check a team file, for Elevaite's own Team Builder.",
   },
 } as const
 
