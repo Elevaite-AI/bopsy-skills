@@ -14,9 +14,13 @@ export interface PluginKind {
   /** The package file the schema came from. */
   schemaFile?: string
 }
+/** Who may call a tool: the agent, the plugin's pages inside Bopsy, or a visitor on its public page. */
+export type ToolCaller = 'model' | 'app' | 'public'
 export interface PluginTool {
-  name: string; does: RecordOp; kind: string; visibility: Array<'model' | 'app'>; readOnly: boolean; description: string
+  name: string; does: RecordOp; kind: string; visibility: ToolCaller[]; readOnly: boolean; description: string
 }
+/** What a public link lets visitors do: add only, read only, or both. */
+export type LinkLevel = 'submit' | 'view' | 'both'
 export interface PluginPage { id: string; title: string; entry: string }
 export interface PluginManifest {
   bopsyApi: '1'
@@ -29,10 +33,14 @@ export interface PluginManifest {
   records: PluginKind[]
   tools: PluginTool[]
   ui: { postToChat: boolean }
+  /** The one page a public link shows to visitors, when the plugin has one. Only tools with "public" visibility work there. */
+  /** Absent on a version saved before plugins could have one. */
+  public?: { page: string } | null
 }
 
 const OPS: ReadonlySet<string> = new Set(['records.create', 'records.list', 'records.get', 'records.update', 'records.remove'])
 const READ_OPS: ReadonlySet<string> = new Set(['records.list', 'records.get'])
+const CALLERS: ReadonlySet<unknown> = new Set(['model', 'app', 'public'])
 const KIND_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const TOOL_RE = /^[a-z][a-z0-9_]{0,39}$/
 const PAGE_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
@@ -124,15 +132,37 @@ export function readPluginManifest(raw: unknown, files: ReadonlyMap<string, Buff
     if (typeof o.does !== 'string' || !OPS.has(o.does)) { err(`the tool "${name}" should do one of ${[...OPS].join(', ')}.`); continue }
     if (typeof o.kind !== 'string' || !records.some((r) => r.kind === o.kind)) { err(`the tool "${name}" works on the kind "${String(o.kind).slice(0, 40)}", which isn't declared in "records".`); continue }
     const vis = Array.isArray(o.visibility) ? [...new Set(o.visibility)] : []
-    if (vis.length === 0 || vis.some((v) => v !== 'model' && v !== 'app')) { err(`the tool "${name}" needs "visibility": ["model"], ["app"] or both.`); continue }
+    if (vis.length === 0 || vis.some((v) => !CALLERS.has(v))) { err(`the tool "${name}" needs "visibility": a list of "model", "app" and "public".`); continue }
+    if (vis.includes('public')) {
+      if (o.does !== 'records.create' && !READ_OPS.has(o.does)) { err(`the tool "${name}" is public, and a public tool can only add or read records (records.create, records.list, records.get).`); continue }
+      if (records.find((r) => r.kind === o.kind)?.owner !== 'shared') { err(`the tool "${name}" is public, but a kind that is private to each person can't be public ("${o.kind}" has "owner": "person").`); continue }
+    }
     const description = str(o.description, MAX_TOOL_DESCRIPTION)
     if (!description) { err(`the tool "${name}" needs a description of up to ${MAX_TOOL_DESCRIPTION} characters.`); continue }
-    tools.push({ name, does: o.does as RecordOp, kind: o.kind, visibility: vis as Array<'model' | 'app'>, readOnly: READ_OPS.has(o.does), description })
+    tools.push({ name, does: o.does as RecordOp, kind: o.kind, visibility: vis as ToolCaller[], readOnly: READ_OPS.has(o.does), description })
   }
 
   const ui = { postToChat: isObj(raw.ui) && raw.ui.postToChat === true }
+
+  let pub: { page: string } | null = null
+  const publicTools = tools.filter((t) => t.visibility.includes('public'))
+  if (raw.public !== undefined) {
+    const page = isObj(raw.public) && typeof raw.public.page === 'string' ? raw.public.page : ''
+    if (!pages.some((p) => p.id === page)) err(`"public" names the page "${page.slice(0, 40)}", which isn't in "pages".`)
+    else if (publicTools.length === 0) err('"public" needs at least one tool with "public" in its visibility.')
+    else pub = { page }
+  } else for (const t of publicTools) err(`the tool "${t.name}" is public, but the plugin declares no "public" page.`)
   if (problems.some((p) => p.level === 'error')) return { plugin: null, problems }
-  return { plugin: { bopsyApi: PLUGIN_API, version: version!, title: title!, icon, prompt, pages, records, tools, ui }, problems }
+  return { plugin: { bopsyApi: PLUGIN_API, version: version!, title: title!, icon, prompt, pages, records, tools, ui, public: pub }, problems }
+}
+
+/** The levels a plugin's public link can have, in the order they're offered. None when it has no public part. */
+export function publicLevels(m: PluginManifest): LinkLevel[] {
+  if (!m.public) return []
+  const tools = m.tools.filter((t) => t.visibility.includes('public'))
+  const add = tools.some((t) => t.does === 'records.create')
+  const read = tools.some((t) => READ_OPS.has(t.does))
+  return [...(add && read ? ['both' as const] : []), ...(read ? ['view' as const] : []), ...(add ? ['submit' as const] : [])]
 }
 
 const REMOTE: RegExp[] = [
@@ -143,16 +173,26 @@ const REMOTE: RegExp[] = [
   /\b(?:webkit)?RTCPeerConnection\b/,
 ]
 const LONG_LINE = 5000
+/** Fields a page for anonymous visitors must never have: sign-in and payment card details. */
+const CREDENTIALS: RegExp[] = [
+  /\btype\s*=\s*["']?password\b/i,
+  /\bautocomplete\s*=\s*["']?(?:cc-|current-password|new-password|one-time-code)/i,
+  /\bname\s*=\s*["']?(?:password|passwd|card-?number|cvv|cvc)\b/i,
+]
 
 /** The fixed rules for a plugin's pages and code, on top of the package's own scan. */
-export function pluginFindings(_plugin: PluginManifest, files: ReadonlyMap<string, Buffer>): Finding[] {
+export function pluginFindings(plugin: PluginManifest, files: ReadonlyMap<string, Buffer>): Finding[] {
   const out: Finding[] = []
+  const publicEntry = plugin.public ? plugin.pages.find((p) => p.id === plugin.public!.page)?.entry : undefined
   for (const [path, bytes] of files) {
     if (!/\.(html?|js|mjs|css)$/i.test(path)) continue
     const lines = bytes.toString('utf8').split('\n')
     lines.forEach((text, i) => {
       if (REMOTE.some((re) => re.test(text))) {
         out.push({ severity: 'high', rule: 'plugin-remote-load', file: path, line: i + 1, message: 'Loads something from the internet. A plugin page can only use files inside its package: bundle it instead.' })
+      }
+      if (path === publicEntry && CREDENTIALS.some((re) => re.test(text))) {
+        out.push({ severity: 'high', rule: 'plugin-public-credentials', file: path, line: i + 1, message: "A page for visitors can't ask for a password, a sign-in code or payment card details." })
       }
       if (/\.html?$/i.test(path) && /<form\b/i.test(text)) {
         out.push({ severity: 'medium', rule: 'plugin-form', file: path, line: i + 1, message: "Forms don't submit in a Bopsy page (it's sandboxed): handle the button's click, and Enter, in a script instead." })
