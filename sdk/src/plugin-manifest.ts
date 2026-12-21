@@ -22,6 +22,8 @@ export interface PluginTool {
 /** What a public link lets visitors do: add only, read only, or both. */
 export type LinkLevel = 'submit' | 'view' | 'both'
 export interface PluginPage { id: string; title: string; entry: string }
+/** A connected app the plugin works with, through its agent: the app's id, and what for in one plain sentence. */
+export interface PluginNeed { integration: string; for: string }
 export interface PluginManifest {
   bopsyApi: '1'
   /** The plugin's own version, like package.json's: numbers and dots (1, 1.2, 1.2.3). Never read from a file name. */
@@ -36,6 +38,8 @@ export interface PluginManifest {
   /** The one page a public link shows to visitors, when the plugin has one. Only tools with "public" visibility work there. */
   /** Absent on a version saved before plugins could have one. */
   public?: { page: string } | null
+  /** Naming an app gives nobody access to it. Absent on a version saved before plugins could name any. */
+  needs?: PluginNeed[]
 }
 
 const OPS: ReadonlySet<string> = new Set(['records.create', 'records.list', 'records.get', 'records.update', 'records.remove'])
@@ -53,11 +57,18 @@ const MAX_TOOL_DESCRIPTION = 500
 const MAX_PAGES = 10
 const MAX_KINDS = 20
 const MAX_TOOLS = 40
+export const MAX_PLUGIN_NEEDS = 5
+export const MAX_NEED_FOR = 140
+const APP_ID_RE = /^[a-z0-9][a-z0-9.-]{0,99}$/
+/**
+ * Anything that breaks a line, shows as nothing or turns text around: people and the agent must read the same one
+ * sentence. The joiners (U+200C, U+200D) and direction marks (U+200E, U+200F) that some writing and emoji need are fine.
+ */
+const NOT_ONE_LINE = /[\p{Cc}\u2028\u2029\u00ad\u200b\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/u
 /** Parts of the block that later phases add; refused now so a package doesn't seem to work and then do nothing. */
 const LATER: Record<string, string> = {
   computer: 'Jobs on the computer come in phase 3.',
   chatCards: 'Chat cards come in phase 2.',
-  needs: 'Connected apps for plugins come in phase 2 (declare needs at the top level of bopsy.json for scripts).',
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -144,6 +155,18 @@ export function readPluginManifest(raw: unknown, files: ReadonlyMap<string, Buff
 
   const ui = { postToChat: isObj(raw.ui) && raw.ui.postToChat === true }
 
+  const needs: PluginNeed[] = []
+  if (raw.needs !== undefined && (!Array.isArray(raw.needs) || raw.needs.length > MAX_PLUGIN_NEEDS)) err(`"needs" should list up to ${MAX_PLUGIN_NEEDS} connected apps.`)
+  else for (const n of (raw.needs ?? []) as unknown[]) {
+    const o = isObj(n) ? n : {}
+    const integration = typeof o.integration === 'string' && APP_ID_RE.test(o.integration) ? o.integration : null
+    if (!integration) { err(`an app in "needs" should have "integration": its id in lowercase letters, digits, dots and hyphens (${String(o.integration).slice(0, 40)}).`); continue }
+    if (needs.some((x) => x.integration === integration)) { err(`"needs" lists the app "${integration}" twice.`); continue }
+    const what = str(o.for, MAX_NEED_FOR)
+    if (!what || NOT_ONE_LINE.test(what)) { err(`the app "${integration}" needs "for": one line of up to ${MAX_NEED_FOR} characters saying what the plugin does with it.`); continue }
+    needs.push({ integration, for: what })
+  }
+
   let pub: { page: string } | null = null
   const publicTools = tools.filter((t) => t.visibility.includes('public'))
   if (raw.public !== undefined) {
@@ -153,7 +176,7 @@ export function readPluginManifest(raw: unknown, files: ReadonlyMap<string, Buff
     else pub = { page }
   } else for (const t of publicTools) err(`the tool "${t.name}" is public, but the plugin declares no "public" page.`)
   if (problems.some((p) => p.level === 'error')) return { plugin: null, problems }
-  return { plugin: { bopsyApi: PLUGIN_API, version: version!, title: title!, icon, prompt, pages, records, tools, ui, public: pub }, problems }
+  return { plugin: { bopsyApi: PLUGIN_API, version: version!, title: title!, icon, prompt, pages, records, tools, ui, public: pub, needs }, problems }
 }
 
 /** The levels a plugin's public link can have, in the order they're offered. None when it has no public part. */
