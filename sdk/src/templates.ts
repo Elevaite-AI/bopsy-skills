@@ -33,7 +33,8 @@ description: TODO what this skill does and when the agent should use it, in one 
  * The page side of the plugin bridge (MCP Apps messages over postMessage), inlined into a plugin's pages. A page has no
  * network: it asks the host, which checks every call. `bopsy.ready()` gives the theme and who's viewing; `bopsy.call`
  * runs one of the plugin's own tools; `bopsy.post` asks the person to send a message in the chat (when the plugin declares
- * ui.postToChat): it resolves once they do.
+ * ui.postToChat): it resolves once they do. `bopsy.at({ tab, record })` keeps the page's address on what's open, so it can
+ * be shared; `ready()` gives the same back as `place` when a link opens the page.
  */
 export const PAGE_BRIDGE_JS = `(function () {
   var next = 1, pending = new Map();
@@ -61,6 +62,7 @@ export const PAGE_BRIDGE_JS = `(function () {
     },
     post: function (text) { return ask('ui/message', { role: 'user', content: [{ type: 'text', text: text }] }); },
     resize: function (height) { window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: height } }, '*'); },
+    at: function (place) { window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/place-changed', params: place || {} }, '*'); },
   };
 })();`
 
